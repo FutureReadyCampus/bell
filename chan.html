@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>학교종 · 찬 버전</title>
+<!-- 학교종 — 강사가 교실 PC 에 열어 두는 시간표 + 종소리 페이지. 파일 하나, 서버 저장 없음(설정은 이 브라우저의 localStorage).
+     열면 지금 시각 기준으로 바로 시작하고, 소리만 처음 한 번 「종 켜기」를 눌러야 난다(브라우저 정책).
+     공용 shared.js 를 불러오지 않는다 — 코스 상단바·레일 없이 프로젝터에 꽉 차게 띄우려고. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html{font-size:clamp(14px,1.05vw,30px)}
+body{min-height:100vh;background:#0f2a22;color:#a9b8ac;font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:2.2rem 3rem 3.4rem;display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+.ban{display:flex;justify-content:space-between;align-items:center;gap:2rem;margin-bottom:1.6rem}
+.status{font-size:5.2rem;font-weight:700;letter-spacing:-.15rem;color:#f0ead8;line-height:1.1;display:flex;align-items:center;gap:1.2rem}
+.status.brk{color:#e3c577}.status.dim{color:#a9b8ac}
+.status svg{flex:none}
+.right{display:flex;align-items:center;gap:1.4rem;flex:none}
+.clock{font-family:"IBM Plex Mono",monospace;font-size:1.5rem;color:#8aa395;font-variant-numeric:tabular-nums}
+.btn{border:1.5px solid #6f8a7b;background:transparent;border-radius:.3rem;padding:.45rem 1.1rem;font-size:1.05rem;color:#cfd8cf}
+.btn:hover{border-color:#e3c577;color:#fff}
+.btn.on{background:#f0ead8;color:#0f2a22;border-color:#f0ead8;font-weight:700;font-size:1.5rem;padding:.6rem 1.9rem;box-shadow:0 0 0 .3rem rgba(227,197,119,.45)}
+.tag{font-size:1.05rem;color:#7fd1a3}
+.tag.off{color:#e3c577}
+table{width:100%;border-collapse:collapse;font-family:"IBM Plex Mono",Pretendard,monospace;font-size:clamp(1.5rem,3vh,2.6rem)}
+th{font-weight:500;color:#6f8a7b;text-align:left;font-size:1rem;padding:.3rem .7rem;border-bottom:1px solid #25483b}
+td{padding:.28rem .7rem;height:clamp(2.45rem,6.4vh,5rem);color:#a9b8ac}
+tr.pa td{color:#4b6a5b}
+tr.lun td{color:#7f9a8b;font-size:1.2rem}
+tr.cur td{background:#f0ead8;color:#0f2a22;font-weight:600}
+tr.cur.lun td{background:#e3c577}
+tr.nx td{color:#f0ead8;outline:1px solid #f0ead8;outline-offset:-1px}
+.foot{position:fixed;left:3rem;bottom:1.2rem;font-size:1rem;color:#6f8a7b;display:flex;gap:1.6rem}
+.warn{position:fixed;left:0;right:0;bottom:0;background:#b42318;color:#fff;font-size:1.5rem;font-weight:700;padding:1rem;text-align:center;cursor:pointer;display:none}
+.warn.show{display:block}
+.pulse{animation:pulse 1.2s ease-in-out 5}
+@keyframes pulse{50%{opacity:.55}}
+/* 설정 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:10}
+.mask.show{display:block}
+.panel{position:fixed;right:0;top:0;bottom:0;width:min(44rem,100vw);background:#f4f1e8;color:#1c2a24;overflow:auto;padding:1.6rem 1.8rem 3rem;font-size:1rem;z-index:11;display:none;box-shadow:-6px 0 30px rgba(0,0,0,.4)}
+.panel.show{display:block}
+.panel h2{font-size:1.6rem;margin-bottom:1rem;display:flex;justify-content:space-between;align-items:center}
+.panel h3{font-size:1.1rem;margin:1.6rem 0 .6rem;padding-top:1rem;border-top:1px solid #cfc8b4}
+.panel .row{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin:.5rem 0}
+.panel label{display:flex;align-items:center;gap:.4rem;color:#4a574f}
+.panel input,.panel select{font:inherit;color:#1c2a24;border:1.5px solid #b9b19a;border-radius:.3rem;padding:.3rem .5rem;background:#fff}
+.panel input[type=number]{width:4.6rem}
+.panel input[type=range]{width:10rem;padding:0}
+.panel .b{border:1.5px solid #1c2a24;background:transparent;border-radius:.3rem;padding:.35rem .9rem;color:#1c2a24}
+.panel .b.p{background:#0f2a22;color:#f0ead8}
+.panel .b.d{border-color:#b42318;color:#b42318}
+.panel table{font-family:Pretendard,sans-serif;font-size:.95rem;margin-top:.4rem}
+.panel th{color:#6c776f;border-bottom:1px solid #cfc8b4}
+.panel td{height:auto;padding:.25rem .3rem;color:#1c2a24}
+.panel td input{width:100%}
+.panel td input[type=time]{width:7rem}
+.hint{font-size:.9rem;color:#6c776f}
+</style>
+</head>
+<body>
+<div class="ban">
+  <div class="status" id="status" aria-live="polite">&nbsp;</div>
+  <div class="right">
+    <button class="btn on" id="unlock">종 켜기</button>
+    <span class="tag" id="sndtag" hidden>종 켜짐</span>
+    <span class="clock" id="clock"></span>
+    <button class="btn" id="fs" title="전체 화면">전체 화면</button>
+    <a class="btn" id="curv" href="index.html" style="text-decoration:none">교시 안내 화면</a>
+    <button class="btn" id="gear">설정</button>
+  </div>
+</div>
+<table><thead><tr><th>교시</th><th>시작</th><th>끝</th><th>상태</th></tr></thead><tbody id="rows"></tbody></table>
+<div class="foot"><span id="sname"></span><span id="todaytag"></span></div>
+<div class="warn" id="warn" role="alert"></div>
+
+<div class="mask" id="mask"></div>
+<div class="panel" id="panel" role="dialog" aria-label="종 설정">
+  <h2>종 설정 <button class="b" id="close">닫기</button></h2>
+
+  <h3 style="border-top:0;margin-top:.6rem;padding-top:0">시간표</h3>
+  <div class="row"><select id="sel"></select><button class="b" id="new">새 시간표</button><button class="b" id="dup">복제</button><button class="b" id="ren">이름 바꾸기</button><button class="b d" id="del">삭제</button></div>
+  <div class="hint">시간표는 이름을 붙여 여러 개 저장합니다(정규 · 주말 · 특강 …). 지금 고른 시간표로 종이 울립니다.</div>
+
+  <h3>숫자로 한 번에 만들기</h3>
+  <div class="row">
+    <label>첫 교시 시작 <input type="time" id="p-first"></label>
+    <label>교시 수 <input type="number" id="p-n" min="1" max="12"></label>
+    <label>수업 <input type="number" id="p-cls" min="5" max="180">분</label>
+    <label>쉬는 시간 <input type="number" id="p-brk" min="0" max="60">분</label>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="p-lon"> 점심 사용</label>
+    <label>점심 <input type="time" id="p-ls"> ~ <input type="time" id="p-le"></label>
+    <label>마지막 교시 끝 <input type="time" id="p-last"></label>
+  </div>
+  <div class="row"><button class="b p" id="gen">이 값으로 시간표 만들기</button><span class="hint">아래 표가 새로 만들어집니다(직접 고친 줄은 사라집니다)</span></div>
+
+  <h3>시간표 (줄마다 직접 고칠 수 있음)</h3>
+  <table id="seg"><thead><tr><th>이름</th><th>시작</th><th>끝</th><th>종류</th><th></th></tr></thead><tbody></tbody></table>
+  <div class="row"><button class="b" id="addseg">+ 줄 추가</button></div>
+
+  <h3>소리</h3>
+  <div class="row">
+    <label>종소리 <select id="o-snd"><option value="chime">차임 (딩동댕동)</option><option value="bell">종 (땡 땡 땡)</option></select></label>
+    <label>크기 <input type="range" id="o-vol" min="10" max="100"></label>
+    <button class="b" id="test">종소리 들어보기</button>
+  </div>
+  <div class="row"><label><input type="checkbox" id="o-lun"> 점심이 시작될 때도 울림</label></div>
+  <div class="hint">종은 수업이 시작될 때와 끝날 때 울립니다.</div>
+
+  <h3>오늘만 바꾸기</h3>
+  <div class="row"><button class="b" data-shift="5">지금 구간 +5분</button><button class="b" data-shift="10">지금 구간 +10분</button><button class="b" data-shift="-5">지금 구간 −5분</button><button class="b d" id="undo">오늘 변경 취소</button></div>
+  <div class="hint">지금 진행 중인 구간의 끝과 그 뒤 시간표 전체를 밀거나 당깁니다. 오늘 하루에만 적용되고 내일은 기본 시간표로 돌아갑니다.</div>
+
+  <h3>보관</h3>
+  <div class="row"><button class="b" id="exp">설정 내보내기</button><label class="b" style="cursor:pointer">가져오기<input type="file" id="imp" accept="application/json" hidden></label></div>
+  <div class="hint">설정은 이 PC 의 브라우저에만 저장됩니다. PC 를 바꿀 때는 내보낸 파일을 가져오세요.</div>
+</div>
+
+<script>
+(function(){
+'use strict';
+const KEY='bell.v1';
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const toMin=s=>{const m=/^(\d{1,2}):(\d{2})$/.exec(s||'');return m?(+m[1])*60+(+m[2]):NaN};
+const fmt=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const dayLabel=d=>(d.getMonth()+1)+'/'+d.getDate()+'('+'일월화수목금토'[d.getDay()]+')';
+
+/* ---------- 시간표 만들기 ---------- */
+function gen(p){
+  const segs=[];let t=toMin(p.first);const ls=toMin(p.lunchStart),le=toMin(p.lunchEnd);let lunchDone=!p.lunchOn||isNaN(ls)||isNaN(le);
+  for(let i=1;i<=p.n;i++){
+    let end=t+p.cls;if(i===p.n&&p.lastEnd&&!isNaN(toMin(p.lastEnd)))end=toMin(p.lastEnd);
+    segs.push({k:'class',name:i+'교시',s:t,e:end});
+    if(i===p.n)break;
+    const nxt=end+p.brk;
+    if(!lunchDone&&nxt>=ls){
+      if(ls>end)segs.push({k:'break',name:'쉬는 시간',s:end,e:ls});
+      segs.push({k:'lunch',name:'점심시간',s:ls,e:le});t=le;lunchDone=true;
+    }else{
+      if(p.brk>0)segs.push({k:'break',name:'쉬는 시간',s:end,e:nxt});
+      t=nxt;
+    }
+  }
+  return segs;
+}
+const DEFAULT_PARAMS={first:'09:00',n:8,cls:45,brk:15,lunchOn:true,lunchStart:'13:00',lunchEnd:'14:00',lastEnd:'17:50'};
+function newSchedule(name,params){const p=Object.assign({},DEFAULT_PARAMS,params||{});return{name:name,params:p,segs:gen(p)}}
+
+/* ---------- 저장 ---------- */
+let S;
+function load(){
+  try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&o.schedules&&o.schedules.length)return o}}catch(e){}
+  return{schedules:[newSchedule('정규 8교시')],active:0,opt:{snd:'chime',vol:70,lunchBell:false},today:null};
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+S=load();
+const cur=()=>S.schedules[Math.min(S.active,S.schedules.length-1)];
+
+/* 오늘만 바꾼 시간표가 있으면 그것을, 날짜가 지났으면 버린다 */
+function activeSegs(now){
+  const dk=dateKey(now);
+  if(S.today&&S.today.date!==dk){S.today=null;save()}
+  const segs=(S.today&&S.today.sch===S.active?S.today.segs:cur().segs).filter(x=>x.e>x.s).slice().sort((a,b)=>a.s-b.s);
+  return segs;
+}
+
+/* ---------- 지금 상태 ---------- */
+function stateAt(segs,nowMin){
+  if(!segs.length)return{kind:'none',text:'시간표가 비어 있습니다',idx:-1};
+  if(nowMin<segs[0].s)return{kind:'before',text:'수업 시작 전',idx:-1};
+  if(nowMin>=segs[segs.length-1].e)return{kind:'after',text:'오늘 수업 끝',idx:-1};
+  for(let i=0;i<segs.length;i++){const g=segs[i];
+    if(nowMin>=g.s&&nowMin<g.e){
+      if(g.k==='class')return{kind:'class',text:g.name+' 진행 중',idx:i};
+      if(g.k==='lunch')return{kind:'lunch',text:g.name,idx:i};
+      return{kind:'break',text:g.name,idx:i};
+    }}
+  return{kind:'break',text:'쉬는 시간',idx:-1};
+}
+
+/* ---------- 소리 ---------- */
+let ctx=null,unlocked=false,wake=null;
+function strike(f,t,dur,amp,vol){
+  [[1,1],[2.01,.55],[2.76,.35],[5.4,.15]].forEach(([r,a])=>{
+    const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=f*r;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(amp*a*vol,t+.01);g.gain.exponentialRampToValueAtTime(0.0001,t+dur/(r>2?1.8:1));
+    o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+dur+.05);
+  });
+}
+function play(kind){
+  if(!ctx)return;const vol=Math.max(.05,(S.opt.vol||70)/100);const t0=ctx.currentTime+.05;
+  if(kind==='bell'){[0,.95,1.9].forEach(d=>strike(587.33,t0+d,2.2,.5,vol))}
+  else{[659.25,523.25,587.33,392.0].forEach((f,i)=>strike(f,t0+i*.62,1.9,.5,vol))}
+}
+function setUnlocked(v){
+  unlocked=v;$('unlock').hidden=v;$('sndtag').hidden=!v;
+  $('sndtag').textContent='종 켜짐';
+  if(v)$('warn').classList.remove('show');
+}
+function unlock(){
+  try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume&&ctx.resume();}catch(e){return}
+  setUnlocked(true);play(S.opt.snd);
+  keepAwake();
+}
+async function keepAwake(){try{if('wakeLock' in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(unlocked&&document.visibilityState==='visible')keepAwake();tick()});
+/* 클릭 없이 소리가 허용되는 브라우저면 처음부터 켠다 */
+try{const a=new (window.AudioContext||window.webkitAudioContext)();if(a.state==='running'){ctx=a;unlocked=true}else{a.close&&a.close()}}catch(e){}
+
+/* ---------- 종 울리기 ---------- */
+const fired=new Set();let ringUntil=0,ringText='';
+function bellTimes(segs){
+  const out=[];
+  segs.forEach(g=>{
+    if(g.k==='class'){out.push({t:g.s*60,text:g.name+' 시작'});out.push({t:g.e*60,text:g.name+' 끝'})}
+    else if(g.k==='lunch'&&S.opt.lunchBell){out.push({t:g.s*60,text:g.name+' 시작'})}
+  });
+  const seen=new Map();out.forEach(b=>{if(!seen.has(b.t))seen.set(b.t,b)});   // 같은 시각이면 한 번만
+  return[...seen.values()].filter(b=>b.t!==9*3600);   // 오전 9시 정각에는 종을 울리지 않는다(홍정민 요청 2026-11-18)
+}
+window.__rings=[];
+function checkBells(now,segs){
+  const dk=dateKey(now),sec=now.getHours()*3600+now.getMinutes()*60+now.getSeconds();
+  bellTimes(segs).forEach(b=>{
+    const key=dk+'@'+b.t;
+    if(fired.has(key)||sec<b.t||sec>=b.t+60)return;       // 한 번만, 정각 뒤 60초 안에서만
+    fired.add(key);
+    if(unlocked&&ctx){play(S.opt.snd);ringUntil=Date.now()+6000;ringText=b.text;window.__rings.push(b.text)}
+    else{showWarn(fmt(b.t/60)+' 종을 울리지 못했습니다 — 눌러서 켜기')}
+  });
+}
+function showWarn(msg){const w=$('warn');w.textContent=msg;w.classList.add('show')}
+$('warn').addEventListener('click',()=>{unlock()});
+
+/* ---------- 화면 ---------- */
+const BELL_SVG='<svg width="1em" height="1em" viewBox="0 0 64 64" fill="none" stroke="#e3c577" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" style="font-size:.75em"><path d="M32 8c-9 0-15 7-15 16v10c0 4-3 7-6 9h42c-3-2-6-5-6-9V24c0-9-6-16-15-16z"/><path d="M26 47c1 4 3 6 6 6s5-2 6-6"/></svg>';
+function render(now,segs){
+  const nowMin=now.getHours()*60+now.getMinutes()+now.getSeconds()/60;
+  const st=stateAt(segs,nowMin);
+  const el=$('status');const ringing=Date.now()<ringUntil;
+  el.className='status'+(ringing?' pulse':'')+(st.kind==='break'||st.kind==='lunch'?' brk':'')+(st.kind==='before'||st.kind==='after'||st.kind==='none'?' dim':'');
+  if(ringing){el.innerHTML=BELL_SVG+'<span></span>';el.lastChild.textContent=ringText}else{el.textContent=st.text}
+  $('clock').textContent=dayLabel(now)+' '+pad(now.getHours())+':'+pad(now.getMinutes());
+  const rows=$('rows');const frag=document.createDocumentFragment();
+  let nextIdx=-1;
+  if(st.kind!=='class')for(let i=0;i<segs.length;i++){if(segs[i].k!=='break'&&segs[i].s>nowMin){nextIdx=i;break}}
+  segs.forEach((g,i)=>{
+    if(g.k==='break')return;
+    let cls='',label='대기';
+    if(nowMin>=g.e){cls='pa';label='종료'}
+    else if(nowMin>=g.s){cls='cur';label='진행 중'}
+    else if(i===nextIdx){cls='nx';label='다음'}
+    if(g.k==='lunch')cls+=' lun';
+    const tr=document.createElement('tr');tr.className=cls;
+    [g.name,fmt(g.s),fmt(g.e),label].forEach(v=>{const td=document.createElement('td');td.textContent=v;tr.appendChild(td)});
+    frag.appendChild(tr);
+  });
+  rows.replaceChildren(frag);
+  $('sname').textContent=cur().name;
+  $('todaytag').textContent=(S.today&&S.today.sch===S.active)?'오늘만 변경됨':'';
+  document.title=st.text+' · 학교종';
+  $('sndtag').className='tag'+(unlocked?'':' off');
+}
+function tick(){
+  const now=new Date();const segs=activeSegs(now);
+  checkBells(now,segs);render(now,segs);
+}
+window.__tick=tick;
+try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},500)'])));w.onmessage=tick}catch(e){setInterval(tick,500)}
+
+/* ---------- 설정 화면 ---------- */
+const P=$('panel');
+function openPanel(){fillPanel();P.classList.add('show');$('mask').classList.add('show')}
+function closePanel(){P.classList.remove('show');$('mask').classList.remove('show')}
+$('gear').addEventListener('click',openPanel);$('close').addEventListener('click',closePanel);$('mask').addEventListener('click',closePanel);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
+$('unlock').addEventListener('click',unlock);
+$('fs').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()});
+
+function fillPanel(){
+  const sel=$('sel');sel.replaceChildren();
+  S.schedules.forEach((s,i)=>{const o=document.createElement('option');o.value=i;o.textContent=s.name;if(i===S.active)o.selected=true;sel.appendChild(o)});
+  const p=cur().params;
+  $('p-first').value=p.first;$('p-n').value=p.n;$('p-cls').value=p.cls;$('p-brk').value=p.brk;$('p-lon').checked=!!p.lunchOn;$('p-ls').value=p.lunchStart;$('p-le').value=p.lunchEnd;$('p-last').value=p.lastEnd||'';
+  $('o-snd').value=S.opt.snd;$('o-vol').value=S.opt.vol;$('o-lun').checked=!!S.opt.lunchBell;
+  fillSegs();
+}
+const KINDS=[['class','수업'],['break','쉬는 시간'],['lunch','점심']];
+function fillSegs(){
+  const tb=$('seg').querySelector('tbody');tb.replaceChildren();
+  cur().segs.forEach((g,i)=>{
+    const tr=document.createElement('tr');
+    const name=document.createElement('input');name.value=g.name;name.addEventListener('change',()=>{g.name=name.value;save();tick()});
+    const s=document.createElement('input');s.type='time';s.value=fmt(g.s);s.addEventListener('change',()=>{const v=toMin(s.value);if(!isNaN(v)){g.s=v;save();tick()}});
+    const e=document.createElement('input');e.type='time';e.value=fmt(g.e);e.addEventListener('change',()=>{const v=toMin(e.value);if(!isNaN(v)){g.e=v;save();tick()}});
+    const k=document.createElement('select');KINDS.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;if(v===g.k)o.selected=true;k.appendChild(o)});k.addEventListener('change',()=>{g.k=k.value;save();tick()});
+    const d=document.createElement('button');d.className='b d';d.textContent='삭제';d.addEventListener('click',()=>{cur().segs.splice(i,1);save();fillSegs();tick()});
+    [name,s,e,k,d].forEach(x=>{const td=document.createElement('td');td.appendChild(x);tr.appendChild(td)});
+    tb.appendChild(tr);
+  });
+}
+function readParams(){return{first:$('p-first').value||'09:00',n:Math.max(1,+$('p-n').value||1),cls:Math.max(5,+$('p-cls').value||45),brk:Math.max(0,+$('p-brk').value||0),lunchOn:$('p-lon').checked,lunchStart:$('p-ls').value,lunchEnd:$('p-le').value,lastEnd:$('p-last').value}}
+$('gen').addEventListener('click',()=>{
+  if(!confirm('이 값으로 시간표를 새로 만듭니다. 줄마다 직접 고친 내용은 사라집니다. 계속할까요?'))return;
+  const c=cur();c.params=readParams();c.segs=gen(c.params);S.today=null;save();fillSegs();tick();
+});
+$('addseg').addEventListener('click',()=>{const segs=cur().segs;const last=segs[segs.length-1];const s=last?last.e:540;segs.push({k:'class',name:'새 교시',s:s,e:s+45});save();fillSegs();tick()});
+$('sel').addEventListener('change',()=>{S.active=+$('sel').value;S.today=null;save();fillPanel();tick()});
+$('new').addEventListener('click',()=>{const n=prompt('새 시간표 이름 (예: 주말 특강)');if(!n)return;S.schedules.push(newSchedule(n.trim()));S.active=S.schedules.length-1;S.today=null;save();fillPanel();tick()});
+$('dup').addEventListener('click',()=>{const n=prompt('복제할 이름',cur().name+' 복사');if(!n)return;S.schedules.push(JSON.parse(JSON.stringify(Object.assign({},cur(),{name:n.trim()}))));S.active=S.schedules.length-1;S.today=null;save();fillPanel();tick()});
+$('ren').addEventListener('click',()=>{const n=prompt('시간표 이름',cur().name);if(!n)return;cur().name=n.trim();save();fillPanel();tick()});
+$('del').addEventListener('click',()=>{if(S.schedules.length<2){alert('시간표는 하나 이상 있어야 합니다.');return}if(!confirm('「'+cur().name+'」 시간표를 삭제할까요?'))return;S.schedules.splice(S.active,1);S.active=0;S.today=null;save();fillPanel();tick()});
+$('o-snd').addEventListener('change',()=>{S.opt.snd=$('o-snd').value;save()});
+$('o-vol').addEventListener('input',()=>{S.opt.vol=+$('o-vol').value;save()});
+$('o-lun').addEventListener('change',()=>{S.opt.lunchBell=$('o-lun').checked;save();tick()});
+$('test').addEventListener('click',()=>{if(!ctx)unlock();else play(S.opt.snd)});
+
+/* 오늘만 바꾸기 — 지금 진행 중인 구간의 끝과 그 뒤 전부를 d분 이동 */
+function shiftToday(d){
+  const now=new Date();const nowMin=now.getHours()*60+now.getMinutes();
+  const base=(S.today&&S.today.sch===S.active?S.today.segs:cur().segs).map(g=>Object.assign({},g));
+  base.sort((a,b)=>a.s-b.s);
+  let hit=base.findIndex(g=>nowMin>=g.s&&nowMin<g.e);
+  if(hit<0)hit=base.findIndex(g=>g.s>nowMin);
+  if(hit<0){alert('지금 이후에 남은 시간표가 없습니다.');return}
+  base.forEach((g,i)=>{if(i===hit){g.e+=d}else if(i>hit){g.s+=d;g.e+=d}});
+  if(base[hit].e<=base[hit].s){alert('구간이 0분 이하가 됩니다.');return}
+  S.today={date:dateKey(now),sch:S.active,segs:base};save();tick();
+}
+P.querySelectorAll('[data-shift]').forEach(b=>b.addEventListener('click',()=>shiftToday(+b.dataset.shift)));
+$('undo').addEventListener('click',()=>{S.today=null;save();tick()});
+
+/* 내보내기 · 가져오기 */
+$('exp').addEventListener('click',()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({schedules:S.schedules,active:S.active,opt:S.opt},null,2)],{type:'application/json'}));
+  a.download='학교종-설정.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+$('imp').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{try{const o=JSON.parse(r.result);
+    if(!o||!Array.isArray(o.schedules)||!o.schedules.length)throw 0;
+    o.schedules.forEach(s=>{if(typeof s.name!=='string'||!Array.isArray(s.segs))throw 0;s.segs.forEach(g=>{if(typeof g.s!=='number'||typeof g.e!=='number'||!['class','break','lunch'].includes(g.k))throw 0;g.name=String(g.name||'')});s.params=Object.assign({},DEFAULT_PARAMS,s.params||{})});
+    S={schedules:o.schedules,active:Math.min(+o.active||0,o.schedules.length-1),opt:Object.assign({snd:'chime',vol:70,lunchBell:false},o.opt||{}),today:null};
+    save();fillPanel();tick();alert('설정을 가져왔습니다.')}catch(err){alert('올바른 학교종 설정 파일이 아닙니다.')}};
+  r.readAsText(f);e.target.value='';
+});
+
+setUnlocked(unlocked);tick();
+})();
+</script>
+</body>
+</html>

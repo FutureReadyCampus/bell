@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>학교종</title>
+<!-- 학교종 — 강사가 교실 PC 에 열어 두는 「지금 몇 교시인지 + 학생이 할 일」 화면과 종소리 페이지. 파일 하나, 서버 저장 없음(설정은 이 브라우저의 localStorage).
+     열면 지금 시각 기준으로 바로 시작한다. 종은 기본이 자동이다. 다만 브라우저 정책상 페이지를 연 뒤 화면을 한 번 누르거나 「수동 종 울리기」를 눌러야 소리가 난다.
+     시각(시작·끝)은 화면에 보이지 않는다 — 종소리가 알려 준다. 쉬는 시간 · 점심은 파란 배경.
+     공용 shared.js 를 불러오지 않는다 — 코스 상단바·레일 없이 프로젝터에 꽉 차게 띄우려고. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html{font-size:clamp(14px,1.05vw,30px)}
+/* 상태마다 색을 바꾼다: 수업·수업 전후 = 초록, 쉬는 시간·점심 = 파랑 */
+@property --bg1{syntax:'<color>';inherits:true;initial-value:#0d3b2e}
+@property --bg2{syntax:'<color>';inherits:true;initial-value:#07241c}
+body{--bg1:#0d3b2e;--bg2:#07241c;--tree1:#06301f;--tree2:#041f15;--fg:#f0ead8;--acc:#e3c577;--mut:#8aa395;--line:#6f8a7b;
+  min-height:100vh;background:radial-gradient(ellipse at 50% 100%,var(--bg1) 0%,var(--bg2) 75%);color:var(--fg);font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:2.2rem 3rem 3.4rem;display:flex;flex-direction:column;transition:--bg1 .6s,--bg2 .6s}
+body[data-s=break],body[data-s=lunch]{--bg1:#16406e;--bg2:#091a30;--tree1:#0b2442;--tree2:#071830;--fg:#e4eefc;--acc:#7fb2f0;--mut:#8aa2c2;--line:#5d7699}
+/* 크리스마스 배경 — 가랜드 조명 · 눈 · 별 · 전나무 그림자. 그림 파일 없이 코드로 그린다 */
+.deco{position:fixed;inset:0;pointer-events:none;z-index:0}
+body[data-deco=off] .deco{display:none}
+.deco svg,.deco canvas,.deco .stars,.deco .shade{position:absolute;inset:0;width:100%;height:100%}
+.deco svg.forest{opacity:.16}
+.deco .stars{opacity:.22}
+.deco .lights{transform:scaleY(.72);transform-origin:top;opacity:.9}
+.deco .back{fill:var(--tree1)}.deco .front{fill:var(--tree2)}.deco .ground{fill:url(#gr)}
+.deco .shade{background:radial-gradient(ellipse 60% 55% at 28% 48%,rgba(0,0,0,.38),transparent 70%)}
+.stars i{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;animation:tw 3s ease-in-out infinite}
+@keyframes tw{0%,100%{opacity:.15}50%{opacity:.9}}
+.lights circle{animation:bulb 2.6s ease-in-out infinite}
+@keyframes bulb{0%,100%{opacity:.55}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.stars i,.lights circle{animation:none}}
+button{font:inherit;color:inherit;cursor:pointer}
+.top{position:fixed;right:2rem;top:1.4rem;display:flex;align-items:center;gap:1.2rem;z-index:5;transition:opacity .5s}
+.menu{position:fixed;left:2rem;top:1.4rem;display:flex;gap:.8rem;z-index:5;transition:opacity .5s}
+.menu a{text-decoration:none}
+.btn{border:1.5px solid var(--line);background:rgba(0,0,0,.4);border-radius:.3rem;padding:.4rem 1rem;font-size:1rem;color:var(--mut)}
+.btn:hover{border-color:var(--acc);color:var(--fg)}
+.btn.on{background:#f0ead8;color:#0f2a22;border-color:#f0ead8;font-weight:700;font-size:1.5rem;padding:.6rem 1.9rem;box-shadow:0 0 0 .3rem rgba(227,197,119,.45)}
+.tag{font-size:1rem;color:#7fd1a3}.tag.off{color:#e3c577}
+.stage{position:relative;z-index:1;flex:1;display:flex;flex-direction:column;justify-content:flex-start;padding:1.4rem 0 3rem}   /* 「N교시 진행 중」은 항상 맨 위 왼쪽에 고정 */
+.status{font-size:5.4rem;font-weight:700;letter-spacing:-.2rem;line-height:1.1;display:flex;align-items:center;gap:1.2rem;text-shadow:0 .2rem 1.4rem rgba(0,0,0,.45)}
+.status.dim{color:var(--mut)}
+.status svg{flex:none}
+.note{margin-top:2.2rem;font-size:3.4rem;line-height:1.5;white-space:pre-line;max-width:84vw;word-break:keep-all;overflow-wrap:break-word;border-left:.28rem solid var(--acc);padding-left:1.6rem;opacity:.95;text-shadow:0 .1rem .8rem rgba(0,0,0,.5)}
+.note:empty{display:none}
+body.has-ann .stage{max-width:46vw}
+/* 공지 — 항상 오른쪽, 색 고정(수업 · 쉬는 시간과 상관없이 같은 아이보리 카드). 글자는 카드에 꽉 차게 자동으로 줄어든다 */
+.ann{position:fixed;right:3rem;top:3.6rem;width:46vw;max-height:calc(100vh - 7rem);z-index:2;display:none;flex-direction:column;padding:2rem 2.6rem;overflow:hidden;border-radius:.7rem;background:#f4eddd;color:#1d2b25;box-shadow:0 .6rem 2.4rem rgba(0,0,0,.45);line-height:1.36;word-break:keep-all;overflow-wrap:break-word}
+body.has-ann .ann{display:flex}
+.ann h4{font-size:1.25rem;letter-spacing:.35rem;font-weight:800;color:#a02f35;margin-bottom:.8rem;display:flex;align-items:center;gap:1rem}
+.ann h4::after{content:'';flex:1;height:1px;background:currentColor;opacity:.4}
+.ann ol{list-style:none;font-weight:700;font-size:3.4rem}
+.ann li{padding:.4em 0}
+.ann li+li{border-top:1px solid rgba(29,43,37,.18)}
+.foot{position:fixed;left:3rem;bottom:1.2rem;font-size:.95rem;color:var(--mut);display:flex;gap:1.6rem;opacity:.8;transition:opacity .5s}
+/* 마우스를 4초 안 움직이면 버튼 · 이름이 사라진다(프로젝터용) */
+body.idle{cursor:none}
+body.idle .top,body.idle .foot,body.idle .menu{opacity:0}
+.warn{position:fixed;left:0;right:0;bottom:0;background:#b42318;color:#fff;font-size:1.5rem;font-weight:700;padding:1rem;text-align:center;cursor:pointer;display:none;z-index:6}
+.warn.show{display:block}
+.pulse{animation:pulse 1.2s ease-in-out 5}
+@keyframes pulse{50%{opacity:.55}}
+/* 자리표 — 정해 둔 교시(동료학습)에는 안내 글 아래 남은 화면을 꽉 채운다. 색은 고정: 왼쪽 3열 보라 · 나머지 파랑, 점선 = 빈 자리, 칠판은 맨 아래.
+   공지 카드는 그대로 오른쪽에 남고(전체 높이) 자리표는 그 왼쪽을 채운다 */
+.seat{display:none;position:relative;z-index:2;flex-direction:column;background:#f4eddd;color:#1d2b25;border-radius:.7rem;padding:1.4rem 1.8rem 1.2rem;box-shadow:0 .6rem 2.4rem rgba(0,0,0,.45)}
+body.has-seat{height:100vh;overflow:hidden;padding-bottom:1.6rem}
+body.has-seat .stage{flex:none;padding-bottom:0}
+body.has-seat .status{font-size:4.2rem}
+body.has-seat .note{margin-top:.6rem;border-left-width:.22rem;padding-left:1.2rem}
+body.has-seat .seat{display:flex;flex:1;min-height:0;margin-top:1.4rem}
+body.has-seat .foot{display:none}
+body.has-seat .ann{top:3.6rem;bottom:1.6rem;width:30vw;max-height:none}
+body.has-seat.has-ann .stage,body.has-seat.has-ann .seat{margin-right:calc(30vw + 1.6rem);max-width:none}
+.seat .grid{flex:1;min-height:0;container-type:size;display:grid;grid-template-columns:repeat(var(--cols,1),1fr);grid-template-rows:repeat(var(--rows,1),1fr);gap:.7rem}
+.seat .s{display:flex;align-items:center;justify-content:center;border-radius:.5rem;font-weight:700;line-height:1.1;text-align:center;overflow:hidden;font-size:min(2.8rem,calc(100cqw / var(--cols,1) / 3.7),calc(100cqh / var(--rows,1) / 2.4))}
+.seat .s.e{border:2px dashed rgba(29,43,37,.25)}
+.seat .s.l{background:#d9c8f0}
+.seat .s.r{background:#c3d9f7}
+.seat .board{flex:none;margin-top:1rem;text-align:center;background:#1d2b25;color:#f4eddd;border-radius:.3rem;padding:.45rem 0;letter-spacing:.9rem;font-weight:800;font-size:1.25rem}
+/* 설정 */
+.mask{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;z-index:10}
+.mask.show{display:block}
+.mask.peek{background:transparent}
+.panel.peek{opacity:.1}
+.panel{position:fixed;right:0;top:0;bottom:0;width:min(46rem,100vw);background:#f4f1e8;color:#1c2a24;overflow:auto;padding:1.6rem 1.8rem 3rem;font-size:1rem;z-index:11;display:none;box-shadow:-6px 0 30px rgba(0,0,0,.4)}
+.panel.show{display:block}
+.panel h2{font-size:1.6rem;margin-bottom:.4rem;display:flex;justify-content:space-between;align-items:center}
+.panel h3{font-size:1.1rem;margin:1.6rem 0 .6rem;padding-top:1rem;border-top:1px solid #cfc8b4}
+.panel .row{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;margin:.5rem 0}
+.panel label{display:flex;align-items:center;gap:.4rem;color:#4a574f}
+.panel input,.panel select,.panel textarea{font:inherit;color:#1c2a24;border:1.5px solid #b9b19a;border-radius:.3rem;padding:.3rem .5rem;background:#fff}
+.panel input[type=number]{width:4.6rem}
+.panel input[type=range]{width:10rem;padding:0}
+.panel .b{border:1.5px solid #1c2a24;background:transparent;border-radius:.3rem;padding:.35rem .9rem;color:#1c2a24}
+.panel .b.p{background:#0f2a22;color:#f0ead8}
+.panel .b.d{border-color:#b42318;color:#b42318}
+.panel table{width:100%;border-collapse:collapse;font-size:.95rem;margin-top:.4rem}
+.panel th{color:#6c776f;border-bottom:1px solid #cfc8b4;text-align:left;font-weight:600;padding:.25rem .3rem}
+.panel td{padding:.25rem .3rem}
+.panel td input{width:100%}
+.panel td input[type=time]{width:7rem}
+.nrow{margin:.7rem 0}
+.nrow b{display:block;margin-bottom:.25rem;font-size:.95rem}
+.nrow textarea{width:100%;min-height:3.6rem;resize:vertical;line-height:1.45}
+details>summary{cursor:pointer;font-weight:700;margin:.4rem 0}
+.hint{font-size:.9rem;color:#6c776f}
+</style>
+</head>
+<body data-s="before" data-deco="on">
+<div class="deco" aria-hidden="true">
+  <div class="stars" id="stars"></div>
+  <svg class="forest" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMax slice"><defs><linearGradient id="gr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".16"/></linearGradient></defs><g id="back" class="back"></g><g id="front" class="front"></g><rect class="ground" x="0" y="900" width="1920" height="180"/></svg>
+  <svg class="lights" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMin slice"><g id="garland"></g></svg>
+  <canvas id="snow"></canvas>
+  <div class="shade"></div>
+</div>
+<nav class="menu" id="menu" aria-label="코스 메뉴" hidden></nav>
+<div class="top">
+  <span class="tag off" id="armtag">자동 종 대기 — 화면을 한 번 눌러 주세요</span>
+  <button class="btn on" id="sndtag" title="지금 바로 종소리를 냅니다">수동 종 울리기</button>
+  <button class="btn" id="fs" title="전체 화면">전체 화면</button>
+  <a class="btn" id="chanv-top" href="chan.html" style="text-decoration:none">간단 화면</a>
+  <button class="btn" id="gear">설정</button>
+</div>
+<main class="stage">
+  <div class="status" id="status" aria-live="polite">&nbsp;</div>
+  <div class="note" id="note"></div>
+</main>
+<aside class="ann" id="ann" aria-live="polite"><h4 id="anntitle">공지</h4><ol id="annlist"></ol></aside>
+<section class="seat" id="seat" aria-label="자리표"><div class="grid" id="seatgrid"></div><div class="board">칠판 (앞)</div></section>
+<div class="foot"><span id="sname"></span><span id="todaytag"></span></div>
+<div class="warn" id="warn" role="alert"></div>
+
+<div class="mask" id="mask"></div>
+<div class="panel" id="panel" role="dialog" aria-label="종 설정">
+  <h2>종 설정 <button class="b" id="close">닫기</button></h2>
+  <p>설정은 이 브라우저에 저장됩니다. 다른 기기로 옮길 때는 설정 파일을 내보내세요.</p>
+
+  <h3 style="border-top:0;margin-top:.8rem;padding-top:0">공지 — 화면 오른쪽에 항상 크게</h3>
+  <div class="hint">수업 · 쉬는 시간 · 점심 어느 때든 보입니다. 한 줄에 공지 하나씩 적고, 비워 두면 나오지 않습니다. 글자는 칸에 맞게 알아서 줄어듭니다. 시간표마다 따로 저장됩니다.</div>
+  <div class="nrow"><textarea id="ann-text" rows="4"></textarea></div>
+  <div class="row"><label>공지 글자 크기 <input type="range" id="o-ann" min="10" max="300" step="5"> <span id="o-ann-v"></span></label></div>
+  <div class="hint">슬라이더를 누르고 있는 동안 설정창이 투명해져서 화면을 볼 수 있습니다.</div>
+
+  <h3>교시별 안내 문구 — 한 번에 적기</h3>
+  <div class="hint">「3교시 진행 중」 아래에 학생에게 보여 줄 글입니다. 여러 줄로 적을 수 있고, 비워 두면 아무것도 나오지 않습니다. 적는 즉시 저장됩니다.</div>
+  <div class="row"><label>안내 글자 크기 <input type="range" id="o-note" min="50" max="160" step="5"> <span id="o-note-v"></span></label></div>
+  <div id="notes"></div>
+
+  <h3>자리표 — 동료학습 교시에 크게</h3>
+  <div class="hint">줄 하나가 자리 한 줄입니다. 맨 위 줄이 맨 뒷줄이고 맨 아래 줄이 칠판 쪽입니다. 이름은 탭이나 쉼표로 나누고, 빈 자리는 -(또는 빈칸)로 적습니다. 노션 표를 복사해 붙여 넣어도 됩니다. 왼쪽 3열은 보라색, 그 오른쪽은 파란색으로 고정되어 나옵니다.</div>
+  <div class="nrow"><textarea id="seat-text" rows="6" style="font-family:'IBM Plex Mono',monospace;white-space:pre;overflow:auto"></textarea></div>
+  <div class="row" id="seat-periods"></div>
+  <div class="hint">체크한 교시에만 안내 글 아래에 자리표가 나옵니다. 공지 카드는 그대로 오른쪽에 남습니다.</div>
+
+  <h3>시간표</h3>
+  <div class="row"><select id="sel"></select><button class="b" id="new">새 시간표</button><button class="b" id="dup">복제</button><button class="b" id="ren">이름 바꾸기</button><button class="b d" id="del">삭제</button></div>
+  <div class="hint">시간표는 이름을 붙여 여러 개 저장합니다(정규 · 주말 · 특강 …). 안내 문구도 시간표마다 따로 저장됩니다. 고른 시간표로 종이 울립니다.</div>
+
+  <details>
+    <summary>종이 울리는 시각 바꾸기</summary>
+    <div class="hint">종은 수업이 시작될 때와 끝날 때 울립니다. 시각은 화면에 나오지 않습니다.</div>
+    <h3>숫자로 한 번에 만들기</h3>
+    <div class="row">
+      <label>첫 교시 시작 <input type="time" id="p-first"></label>
+      <label>교시 수 <input type="number" id="p-n" min="1" max="12"></label>
+      <label>수업 <input type="number" id="p-cls" min="5" max="180">분</label>
+      <label>쉬는 시간 <input type="number" id="p-brk" min="0" max="60">분</label>
+    </div>
+    <div class="row">
+      <label><input type="checkbox" id="p-lon"> 점심 사용</label>
+      <label>점심 <input type="time" id="p-ls"> ~ <input type="time" id="p-le"></label>
+      <label>마지막 교시 끝 <input type="time" id="p-last"></label>
+    </div>
+    <div class="row"><button class="b p" id="gen">이 값으로 시간표 만들기</button><span class="hint">안내 문구는 그대로 남습니다. 직접 고친 시각 줄은 사라집니다</span></div>
+
+    <h3>줄마다 직접 고치기</h3>
+    <table id="seg"><thead><tr><th>이름</th><th>시작</th><th>끝</th><th>종류</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="row"><button class="b" id="addseg">+ 줄 추가</button></div>
+  </details>
+
+  <h3>소리 · 화면</h3>
+  <div class="row">
+    <label>종소리 <select id="o-snd"><option value="chime">차임 (딩동댕동)</option><option value="bell">종 (땡 땡 땡)</option></select></label>
+    <label>크기 <input type="range" id="o-vol" min="10" max="100"></label>
+    <button class="b" id="test">종소리 들어보기</button>
+  </div>
+  <div class="row"><label><input type="checkbox" id="o-lun"> 점심이 시작될 때도 종이 울림</label></div>
+  <div class="row"><label><input type="checkbox" id="o-snow"> 크리스마스 눈 배경 (끄면 단색)</label></div>
+
+  <h3>오늘만 바꾸기</h3>
+  <div class="row"><button class="b" data-shift="5">지금 구간 +5분</button><button class="b" data-shift="10">지금 구간 +10분</button><button class="b" data-shift="-5">지금 구간 −5분</button><button class="b d" id="undo">오늘 변경 취소</button></div>
+  <div class="hint">지금 진행 중인 구간의 끝과 그 뒤 시간표 전체를 밀거나 당깁니다. 오늘 하루에만 적용되고 내일은 기본 시간표로 돌아갑니다.</div>
+
+  <h3>보관</h3>
+  <div class="row"><button class="b" id="exp">설정 내보내기</button><label class="b" style="cursor:pointer">가져오기<input type="file" id="imp" accept="application/json" hidden></label></div>
+  <div class="hint">설정과 안내 문구는 이 PC 의 브라우저에만 저장됩니다. PC 를 바꿀 때는 내보낸 파일을 가져오세요.</div>
+</div>
+
+<script>
+(function(){
+'use strict';
+const KEY='bell.v1';
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const toMin=s=>{const m=/^(\d{1,2}):(\d{2})$/.exec(s||'');return m?(+m[1])*60+(+m[2]):NaN};
+const fmt=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const dayLabel=d=>(d.getMonth()+1)+'/'+d.getDate()+'('+'일월화수목금토'[d.getDay()]+')';
+
+/* ---------- 시간표 만들기 ---------- */
+function gen(p){
+  const segs=[];let t=toMin(p.first);const ls=toMin(p.lunchStart),le=toMin(p.lunchEnd);let lunchDone=!p.lunchOn||isNaN(ls)||isNaN(le);
+  for(let i=1;i<=p.n;i++){
+    let end=t+p.cls;if(i===p.n&&p.lastEnd&&!isNaN(toMin(p.lastEnd)))end=toMin(p.lastEnd);
+    segs.push({k:'class',name:i+'교시',s:t,e:end});
+    if(i===p.n)break;
+    const nxt=end+p.brk;
+    if(!lunchDone&&nxt>=ls){
+      if(ls>end)segs.push({k:'break',name:'쉬는 시간',s:end,e:ls});
+      segs.push({k:'lunch',name:'점심시간',s:ls,e:le});t=le;lunchDone=true;
+    }else{
+      if(p.brk>0)segs.push({k:'break',name:'쉬는 시간',s:end,e:nxt});
+      t=nxt;
+    }
+  }
+  return segs;
+}
+const DEFAULT_PARAMS={first:'09:00',n:8,cls:45,brk:15,lunchOn:true,lunchStart:'13:00',lunchEnd:'14:00',lastEnd:'17:50'};
+const OPT_DEFAULT={snd:'chime',vol:70,lunchBell:false,snow:true,annSize:100,noteSize:100};
+function newSchedule(name,params){const p=Object.assign({},DEFAULT_PARAMS,params||{});return{name:name,params:p,segs:gen(p),notes:{},announce:''}}
+
+/* ---------- 저장 ---------- */
+let S;
+function load(){
+  try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&o.schedules&&o.schedules.length){o.schedules.forEach(s=>{s.notes=(s.notes&&typeof s.notes==='object')?s.notes:{};s.announce=typeof s.announce==='string'?s.announce:'';if(s.seat&&(typeof s.seat.text!=='string'||typeof s.seat.on!=='object'))delete s.seat});o.opt=Object.assign({},OPT_DEFAULT,o.opt||{});return o}}}catch(e){}
+  return{schedules:[newSchedule('정규 8교시')],active:0,opt:Object.assign({},OPT_DEFAULT),today:null};
+}
+function save(){try{S.savedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+S=load();
+const cur=()=>S.schedules[Math.min(S.active,S.schedules.length-1)];
+
+/* 오늘만 바꾼 시간표가 있으면 그것을, 날짜가 지났으면 버린다 */
+function activeSegs(now){
+  const dk=dateKey(now);
+  if(S.today&&S.today.date!==dk){S.today=null;save()}
+  return (S.today&&S.today.sch===S.active?S.today.segs:cur().segs).filter(x=>x.e>x.s).slice().sort((a,b)=>a.s-b.s);
+}
+window.__segs=()=>activeSegs(new Date());
+
+/* ---------- 지금 상태 ---------- */
+function stateAt(segs,nowMin){
+  if(!segs.length)return{kind:'none',text:'시간표가 비어 있습니다',idx:-1};
+  if(nowMin<segs[0].s)return{kind:'before',text:'수업 시작 전',idx:-1};
+  if(nowMin>=segs[segs.length-1].e)return{kind:'after',text:'오늘 수업 끝',idx:-1};
+  for(let i=0;i<segs.length;i++){const g=segs[i];
+    if(nowMin>=g.s&&nowMin<g.e){
+      if(g.k==='class')return{kind:'class',text:g.name+' 진행 중',idx:i};
+      if(g.k==='lunch')return{kind:'lunch',text:g.name,idx:i};
+      return{kind:'break',text:g.name,idx:i};
+    }}
+  return{kind:'break',text:'쉬는 시간',idx:-1};
+}
+/* 지금 상태에 붙일 안내 문구 */
+function noteFor(st,segs){
+  const n=cur().notes||{};
+  if(st.kind==='class'&&st.idx>=0)return n[segs[st.idx].name]||'';
+  return n[{break:'__break',lunch:'__lunch',before:'__before',after:'__after'}[st.kind]]||'';
+}
+
+/* 자리표: 이 시간표에 적어 둔 것이 있으면 그것, 없으면 서버 파일(bell-seats.json)의 기본값 */
+
+function seatData(){return cur().seat||{text:'',on:{}}}
+function seatEdit(){const c=cur();if(!c.seat)c.seat=JSON.parse(JSON.stringify(seatData()));return c.seat}
+
+/* ---------- 소리 ---------- */
+let ctx=null,unlocked=false,wake=null;
+function strike(f,t,dur,amp,vol){
+  [[1,1],[2.01,.55],[2.76,.35],[5.4,.15]].forEach(([r,a])=>{
+    const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=f*r;
+    g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(amp*a*vol,t+.01);g.gain.exponentialRampToValueAtTime(0.0001,t+dur/(r>2?1.8:1));
+    o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+dur+.05);
+  });
+}
+function play(kind){
+  if(!ctx)return;const vol=Math.max(.05,(S.opt.vol||70)/100);const t0=ctx.currentTime+.05;
+  if(kind==='bell'){[0,.95,1.9].forEach(d=>strike(587.33,t0+d,2.2,.5,vol))}
+  else{[659.25,523.25,587.33,392.0].forEach((f,i)=>strike(f,t0+i*.62,1.9,.5,vol))}
+}
+function setUnlocked(v){
+  unlocked=v;$('armtag').hidden=v;
+  if(v)$('warn').classList.remove('show');
+}
+/* 소리를 쓸 수 있게 한다(자동 종 준비). silent 면 소리는 내지 않는다 */
+function unlock(silent){
+  try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();ctx.resume&&ctx.resume();}catch(e){return}
+  setUnlocked(true);if(!silent)play(S.opt.snd);
+  keepAwake();
+}
+async function keepAwake(){try{if('wakeLock' in navigator&&!wake){wake=await navigator.wakeLock.request('screen');wake.addEventListener('release',()=>{wake=null})}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(unlocked&&document.visibilityState==='visible')keepAwake();tick()});
+/* 클릭 없이 소리가 허용되는 브라우저면 처음부터 켠다 */
+try{const a=new (window.AudioContext||window.webkitAudioContext)();if(a.state==='running'){ctx=a;unlocked=true}else{a.close&&a.close()}}catch(e){}
+
+/* ---------- 종 울리기 ---------- */
+const fired=new Set();let ringUntil=0,ringText='';
+function bellTimes(segs){
+  const out=[];
+  segs.forEach(g=>{
+    if(g.k==='class'){out.push({t:g.s*60,text:g.name+' 시작'});out.push({t:g.e*60,text:g.name+' 끝'})}
+    else if(g.k==='lunch'&&S.opt.lunchBell){out.push({t:g.s*60,text:g.name+' 시작'})}
+  });
+  const seen=new Map();out.forEach(b=>{if(!seen.has(b.t))seen.set(b.t,b)});   // 같은 시각이면 한 번만
+  return[...seen.values()].filter(b=>b.t!==9*3600);   // 오전 9시 정각에는 종을 울리지 않는다(홍정민 요청 2026-11-18)
+}
+window.__rings=[];
+function checkBells(now,segs){
+  const dk=dateKey(now),sec=now.getHours()*3600+now.getMinutes()*60+now.getSeconds();
+  bellTimes(segs).forEach(b=>{
+    const key=dk+'@'+b.t;
+    if(fired.has(key)||sec<b.t||sec>=b.t+60)return;       // 한 번만, 정각 뒤 60초 안에서만
+    fired.add(key);
+    if(unlocked&&ctx){play(S.opt.snd);ringUntil=Date.now()+6000;ringText=b.text;window.__rings.push(b.text)}
+    else{showWarn('종을 울리지 못했습니다 — 화면을 눌러 주세요')}
+  });
+}
+function showWarn(msg){const w=$('warn');w.textContent=msg;w.classList.add('show')}
+$('warn').addEventListener('click',()=>{unlock(true)});
+
+/* ---------- 화면 ---------- */
+const BELL_SVG='<svg width="1em" height="1em" viewBox="0 0 64 64" fill="none" stroke="#e3c577" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" style="font-size:.75em"><path d="M32 8c-9 0-15 7-15 16v10c0 4-3 7-6 9h42c-3-2-6-5-6-9V24c0-9-6-16-15-16z"/><path d="M26 47c1 4 3 6 6 6s5-2 6-6"/></svg>';
+function render(now,segs){
+  const nowMin=now.getHours()*60+now.getMinutes()+now.getSeconds()/60;
+  const st=stateAt(segs,nowMin);
+  document.body.dataset.s=st.kind;
+  const sd=seatData(),showSeat=st.kind==='class'&&st.idx>=0&&!!sd.on[segs[st.idx].name]&&sd.text.trim()!=='';
+  document.body.classList.toggle('has-seat',showSeat);if(showSeat)renderSeat(sd.text);
+  const el=$('status');const ringing=Date.now()<ringUntil;
+  el.className='status'+(ringing?' pulse':'')+(st.kind==='before'||st.kind==='after'||st.kind==='none'?' dim':'');
+  if(ringing){el.innerHTML=BELL_SVG+'<span></span>';el.lastChild.textContent=ringText}else{el.textContent=st.text}
+  $('note').textContent=noteFor(st,segs);
+  $('sname').textContent=cur().name;
+  $('todaytag').textContent=(S.today&&S.today.sch===S.active)?'오늘만 변경됨':'';
+  document.title=st.text+' · 학교종';
+}
+/* 자리표 글 → 칸. 색은 열 위치로 고정한다(왼쪽 SEAT_LEFT 열 = 보라, 나머지 = 파랑) */
+const SEAT_LEFT=3;
+function parseSeat(text){
+  const rows=text.split('\n').filter(l=>l.trim()!=='').map(l=>(/[\t,]/.test(l)?l.split(/\t|,/):l.trim().split(/\s+/)).map(x=>{x=x.trim();return x==='-'?'':x}));
+  const cols=Math.max(0,...rows.map(r=>r.length));rows.forEach(r=>{while(r.length<cols)r.push('')});return rows;
+}
+let seatSig='';
+function renderSeat(text){
+  if(text===seatSig)return;seatSig=text;
+  const rows=parseSeat(text),g=$('seatgrid');g.replaceChildren();if(!rows.length)return;
+  g.style.setProperty('--cols',rows[0].length);g.style.setProperty('--rows',rows.length);
+  rows.forEach(row=>row.forEach((name,ci)=>{
+    const d=document.createElement('div');d.className='s '+(name?(ci<SEAT_LEFT?'l':'r'):'e');d.textContent=name;g.appendChild(d);
+  }));
+}
+/* 공지(오른쪽 카드)와 안내 글의 글자 크기를 화면에 맞춘다. 바뀐 것이 있을 때만 다시 잰다 */
+let annSig='';
+function fitText(){
+  const items=(cur().announce||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  const as=S.opt.annSize||100,ns=S.opt.noteSize||100,note=$('note');
+  const hasSeat=document.body.classList.contains('has-seat');
+  const day=dayLabel(new Date());
+  const sig=items.join('\u0001')+'|'+as+'|'+ns+'|'+innerWidth+'x'+innerHeight+'|'+note.textContent+'|'+hasSeat+'|'+day;
+  if(sig===annSig)return;annSig=sig;
+  $('anntitle').textContent=day+' 공지';
+  document.body.classList.toggle('has-ann',items.length>0);
+  const a=$('ann'),ol=$('annlist');
+  ol.replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li}));
+  if(items.length){let f=5.5*as/100;ol.style.fontSize=f+'rem';
+    while(f>1.2&&a.scrollHeight>a.clientHeight+1){f-=.1;ol.style.fontSize=f+'rem'}}
+  let n=(hasSeat?2.2:3.4)*ns/100;note.style.fontSize=n+'rem';
+  while(!hasSeat&&n>1.4&&document.documentElement.scrollHeight>innerHeight+1){n-=.1;note.style.fontSize=n+'rem'}
+}
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{annSig='';tick()});
+function tick(){
+  const now=new Date();const segs=activeSegs(now);
+  checkBells(now,segs);render(now,segs);fitText();
+}
+window.__tick=tick;
+try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},500)'])));w.onmessage=tick}catch(e){setInterval(tick,500)}
+
+/* ---------- 설정 화면 ---------- */
+const P=$('panel');
+function openPanel(){fillPanel();P.classList.add('show');$('mask').classList.add('show')}
+function closePanel(){P.classList.remove('show');$('mask').classList.remove('show')}
+$('gear').addEventListener('click',openPanel);$('close').addEventListener('click',closePanel);$('mask').addEventListener('click',closePanel);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePanel()});
+$('sndtag').addEventListener('click',()=>{if(ctx&&unlocked)play(S.opt.snd);else unlock()});
+/* 화면 아무 곳이나 처음 한 번 누르거나 키를 누르면 자동 종이 준비된다(소리는 안 남) */
+['pointerdown','keydown'].forEach(e=>addEventListener(e,()=>{if(!unlocked)unlock(true)},{capture:true}));
+$('fs').addEventListener('click',()=>{if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()});
+
+function fillPanel(){
+  const sel=$('sel');sel.replaceChildren();
+  S.schedules.forEach((s,i)=>{const o=document.createElement('option');o.value=i;o.textContent=s.name;if(i===S.active)o.selected=true;sel.appendChild(o)});
+  const p=cur().params;
+  $('p-first').value=p.first;$('p-n').value=p.n;$('p-cls').value=p.cls;$('p-brk').value=p.brk;$('p-lon').checked=!!p.lunchOn;$('p-ls').value=p.lunchStart;$('p-le').value=p.lunchEnd;$('p-last').value=p.lastEnd||'';
+  $('o-snd').value=S.opt.snd;$('o-vol').value=S.opt.vol;$('o-lun').checked=!!S.opt.lunchBell;$('o-snow').checked=S.opt.snow!==false;
+  fillNotes();fillSegs();fillSeat();
+  $('ann-text').value=cur().announce||'';$('o-ann').value=S.opt.annSize;$('o-note').value=S.opt.noteSize;sizeLabels();
+}
+function sizeLabels(){$('o-ann-v').textContent=S.opt.annSize+'%';$('o-note-v').textContent=S.opt.noteSize+'%'}
+/* 모든 교시의 안내 문구를 한 화면에서 적는다 — 줄 하나 = 글상자 하나 */
+function fillNotes(){
+  const box=$('notes');box.replaceChildren();const c=cur();c.notes=c.notes||{};
+  const keys=[['__before','수업 시작 전']];
+  const seen=new Set();
+  c.segs.filter(g=>g.k==='class').forEach(g=>{if(!seen.has(g.name)){seen.add(g.name);keys.push([g.name,g.name])}});
+  keys.push(['__break','쉬는 시간 (모든 쉬는 시간에 같은 글)']);
+  if(c.segs.some(g=>g.k==='lunch'))keys.push(['__lunch','점심시간']);
+  keys.push(['__after','오늘 수업 끝']);
+  keys.forEach(([k,label])=>{
+    const row=document.createElement('div');row.className='nrow';
+    const b=document.createElement('b');b.textContent=label;
+    const ta=document.createElement('textarea');ta.value=c.notes[k]||'';
+    const fit=()=>{ta.rows=Math.max(2,Math.min(8,ta.value.split('\n').length))};fit();      // 적은 줄 수만큼 늘어난다
+    ta.addEventListener('input',()=>{c.notes[k]=ta.value;fit();save();tick()});
+    row.appendChild(b);row.appendChild(ta);box.appendChild(row);
+  });
+}
+function fillSeat(){
+  const sd=seatData(),box=$('seat-periods');$('seat-text').value=sd.text;box.replaceChildren();
+  const names=[...new Set(cur().segs.filter(g=>g.k==='class').map(g=>g.name))];
+  names.forEach(nm=>{const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=!!sd.on[nm];
+    c.addEventListener('change',()=>{seatEdit().on[nm]=c.checked;save();tick()});
+    l.appendChild(c);l.appendChild(document.createTextNode(nm));box.appendChild(l)});
+}
+$('seat-text').addEventListener('input',()=>{seatEdit().text=$('seat-text').value;save();tick()});
+const KINDS=[['class','수업'],['break','쉬는 시간'],['lunch','점심']];
+function fillSegs(){
+  const tb=$('seg').querySelector('tbody');tb.replaceChildren();
+  cur().segs.forEach((g,i)=>{
+    const tr=document.createElement('tr');
+    const name=document.createElement('input');name.value=g.name;name.addEventListener('change',()=>{g.name=name.value;save();fillNotes();tick()});
+    const s=document.createElement('input');s.type='time';s.value=fmt(g.s);s.addEventListener('change',()=>{const v=toMin(s.value);if(!isNaN(v)){g.s=v;save();tick()}});
+    const e=document.createElement('input');e.type='time';e.value=fmt(g.e);e.addEventListener('change',()=>{const v=toMin(e.value);if(!isNaN(v)){g.e=v;save();tick()}});
+    const k=document.createElement('select');KINDS.forEach(([v,t])=>{const o=document.createElement('option');o.value=v;o.textContent=t;if(v===g.k)o.selected=true;k.appendChild(o)});k.addEventListener('change',()=>{g.k=k.value;save();fillNotes();tick()});
+    const d=document.createElement('button');d.className='b d';d.textContent='삭제';d.addEventListener('click',()=>{cur().segs.splice(i,1);save();fillSegs();fillNotes();tick()});
+    [name,s,e,k,d].forEach(x=>{const td=document.createElement('td');td.appendChild(x);tr.appendChild(td)});
+    tb.appendChild(tr);
+  });
+}
+function readParams(){return{first:$('p-first').value||'09:00',n:Math.max(1,+$('p-n').value||1),cls:Math.max(5,+$('p-cls').value||45),brk:Math.max(0,+$('p-brk').value||0),lunchOn:$('p-lon').checked,lunchStart:$('p-ls').value,lunchEnd:$('p-le').value,lastEnd:$('p-last').value}}
+$('gen').addEventListener('click',()=>{
+  if(!confirm('이 값으로 시간표를 새로 만듭니다. 줄마다 직접 고친 시각은 사라지고, 안내 문구는 그대로 남습니다. 계속할까요?'))return;
+  const c=cur();c.params=readParams();c.segs=gen(c.params);S.today=null;save();fillSegs();fillNotes();tick();
+});
+$('addseg').addEventListener('click',()=>{const segs=cur().segs;const last=segs[segs.length-1];const s=last?last.e:540;segs.push({k:'class',name:'새 교시',s:s,e:s+45});save();fillSegs();fillNotes();tick()});
+$('sel').addEventListener('change',()=>{S.active=+$('sel').value;S.today=null;save();fillPanel();tick()});
+$('new').addEventListener('click',()=>{const n=prompt('새 시간표 이름 (예: 주말 특강)');if(!n)return;S.schedules.push(newSchedule(n.trim()));S.active=S.schedules.length-1;S.today=null;save();fillPanel();tick()});
+$('dup').addEventListener('click',()=>{const n=prompt('복제할 이름',cur().name+' 복사');if(!n)return;S.schedules.push(JSON.parse(JSON.stringify(Object.assign({},cur(),{name:n.trim()}))));S.active=S.schedules.length-1;S.today=null;save();fillPanel();tick()});
+$('ren').addEventListener('click',()=>{const n=prompt('시간표 이름',cur().name);if(!n)return;cur().name=n.trim();save();fillPanel();tick()});
+$('del').addEventListener('click',()=>{if(S.schedules.length<2){alert('시간표는 하나 이상 있어야 합니다.');return}if(!confirm('「'+cur().name+'」 시간표를 삭제할까요?'))return;S.schedules.splice(S.active,1);S.active=0;S.today=null;save();fillPanel();tick()});
+$('o-snd').addEventListener('change',()=>{S.opt.snd=$('o-snd').value;save()});
+$('o-vol').addEventListener('input',()=>{S.opt.vol=+$('o-vol').value;save()});
+$('o-lun').addEventListener('change',()=>{S.opt.lunchBell=$('o-lun').checked;save();tick()});
+$('o-snow').addEventListener('change',()=>{S.opt.snow=$('o-snow').checked;save();applyDeco()});
+$('ann-text').addEventListener('input',()=>{cur().announce=$('ann-text').value;save();tick()});
+[['o-ann','annSize'],['o-note','noteSize']].forEach(([id,k])=>{
+  $(id).addEventListener('input',()=>{S.opt[k]=+$(id).value;sizeLabels();save();tick()});
+  $(id).addEventListener('pointerdown',()=>{P.classList.add('peek');$('mask').classList.add('peek')});
+});
+addEventListener('pointerup',()=>{P.classList.remove('peek');$('mask').classList.remove('peek')});
+$('test').addEventListener('click',()=>{if(!ctx)unlock();else play(S.opt.snd)});
+
+/* 오늘만 바꾸기 — 지금 진행 중인 구간의 끝과 그 뒤 전부를 d분 이동 */
+function shiftToday(d){
+  const now=new Date();const nowMin=now.getHours()*60+now.getMinutes();
+  const base=(S.today&&S.today.sch===S.active?S.today.segs:cur().segs).map(g=>Object.assign({},g));
+  base.sort((a,b)=>a.s-b.s);
+  let hit=base.findIndex(g=>nowMin>=g.s&&nowMin<g.e);
+  if(hit<0)hit=base.findIndex(g=>g.s>nowMin);
+  if(hit<0){alert('지금 이후에 남은 시간표가 없습니다.');return}
+  base.forEach((g,i)=>{if(i===hit){g.e+=d}else if(i>hit){g.s+=d;g.e+=d}});
+  if(base[hit].e<=base[hit].s){alert('구간이 0분 이하가 됩니다.');return}
+  S.today={date:dateKey(now),sch:S.active,segs:base};save();tick();
+}
+P.querySelectorAll('[data-shift]').forEach(b=>b.addEventListener('click',()=>shiftToday(+b.dataset.shift)));
+$('undo').addEventListener('click',()=>{S.today=null;save();tick()});
+
+/* 내보내기 · 가져오기 (안내 문구도 시간표 안에 들어 있어 같이 옮겨진다) */
+$('exp').addEventListener('click',()=>{
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({schedules:S.schedules,active:S.active,opt:S.opt},null,2)],{type:'application/json'}));
+  a.download='학교종-설정.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+});
+$('imp').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;const r=new FileReader();
+  r.onload=()=>{try{const o=JSON.parse(r.result);
+    if(!o||!Array.isArray(o.schedules)||!o.schedules.length)throw 0;
+    o.schedules.forEach(s=>{if(typeof s.name!=='string'||!Array.isArray(s.segs))throw 0;s.segs.forEach(g=>{if(typeof g.s!=='number'||typeof g.e!=='number'||!['class','break','lunch'].includes(g.k))throw 0;g.name=String(g.name||'')});s.params=Object.assign({},DEFAULT_PARAMS,s.params||{});const n={};if(s.notes&&typeof s.notes==='object')Object.keys(s.notes).forEach(k=>{n[k]=String(s.notes[k]||'')});s.notes=n;s.announce=String(s.announce||'');if(s.seat&&typeof s.seat.text==='string'&&s.seat.on&&typeof s.seat.on==='object'){s.seat={text:s.seat.text,on:s.seat.on}}else delete s.seat});
+    S={schedules:o.schedules,active:Math.min(+o.active||0,o.schedules.length-1),opt:Object.assign({},OPT_DEFAULT,o.opt||{}),today:null};
+    save();fillPanel();tick();alert('설정을 가져왔습니다.')}catch(err){alert('올바른 학교종 설정 파일이 아닙니다.')}};
+  r.readAsText(f);e.target.value='';
+});
+
+/* ---------- 크리스마스 배경 ---------- */
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function pine(x,base,h,w){const L=6;let d='';for(let i=0;i<L;i++){const y0=base-h*(i/L),y1=base-h*((i+1.25)/L),ww=w*(1-i/L*.82);d+='M'+(x-ww)+' '+y0+' L'+x+' '+y1+' L'+(x+ww)+' '+y0+' Z '}return '<path d="'+d+'M'+(x-w*.07)+' '+base+' h'+(w*.14)+' v'+(h*.05)+' h-'+(w*.14)+'Z"/>'}
+(function(){let b='',f='';
+  for(let x=-40;x<1980;x+=rnd(70,120))b+=pine(x,980,rnd(230,360),rnd(50,80));
+  for(let x=-60;x<1980;x+=rnd(150,260)){if(x>500&&x<1500&&Math.random()<.75)continue;f+=pine(x,1060,rnd(420,640),rnd(95,140))}
+  $('back').innerHTML=b;$('front').innerHTML=f;
+  const st=$('stars');
+  for(let i=0;i<70;i++){const e=document.createElement('i');e.style.cssText='left:'+rnd(0,100)+'%;top:'+rnd(0,55)+'%;animation-delay:'+rnd(0,3)+'s;animation-duration:'+rnd(2,5)+'s;transform:scale('+rnd(.6,1.6)+')';st.appendChild(e)}
+  /* 가랜드: 위쪽에 늘어진 줄을 따라 전구를 달고, 전구마다 빛 번짐(큰 흐린 원)을 겹친다 */
+  const NS='http://www.w3.org/2000/svg',g=$('garland'),cols=['#ffd27a','#ff8f7a','#fff3c4','#9fe0ff','#ffd27a','#ffb04a'];let n=0;
+  ['M-20 30 Q 240 150 480 40','M480 40 Q 720 150 960 40','M960 40 Q 1200 150 1440 40','M1440 40 Q 1680 150 1940 30'].forEach(d=>{
+    const w=document.createElementNS(NS,'path');w.setAttribute('d',d);w.setAttribute('fill','none');w.setAttribute('stroke','#0b1a14');w.setAttribute('stroke-width','3');g.appendChild(w);
+    for(let t=30,len=w.getTotalLength();t<len;t+=64){
+      const pt=w.getPointAtLength(t),c=cols[n++%cols.length],delay=rnd(0,2.6)+'s';
+      const glow=document.createElementNS(NS,'circle');glow.setAttribute('cx',pt.x);glow.setAttribute('cy',pt.y+9);glow.setAttribute('r',17);glow.setAttribute('fill',c);glow.setAttribute('opacity','.28');glow.style.filter='blur(7px)';glow.style.animationDelay=delay;g.appendChild(glow);
+      const core=document.createElementNS(NS,'circle');core.setAttribute('cx',pt.x);core.setAttribute('cy',pt.y+9);core.setAttribute('r',6);core.setAttribute('fill',c);core.style.animationDelay=delay;g.appendChild(core);
+    }});
+})();
+const cv=$('snow'),cx=cv.getContext('2d');let W=0,H=0,t0=0,raf=0;const flakes=[];
+function fit(){W=cv.width=innerWidth*devicePixelRatio;H=cv.height=innerHeight*devicePixelRatio}
+addEventListener('resize',fit);fit();
+for(let i=0;i<90;i++)flakes.push({x:rnd(0,1),y:rnd(0,1),r:rnd(.8,3.4),v:rnd(.03,.12),d:rnd(-.02,.02),a:rnd(.35,.95),p:rnd(0,6)});
+function loop(t){
+  const dt=Math.min(.05,(t-t0)/1000||.016);t0=t;cx.clearRect(0,0,W,H);cx.fillStyle='#fff';
+  flakes.forEach(f=>{f.y+=f.v*dt*1.1;f.x+=(f.d+Math.sin(t/1500+f.p)*.012)*dt;if(f.y>1.02){f.y=-.02;f.x=Math.random()}if(f.x<-.02)f.x=1.02;if(f.x>1.02)f.x=-.02;
+    cx.globalAlpha=f.a;cx.beginPath();cx.arc(f.x*W,f.y*H,f.r*devicePixelRatio,0,7);cx.fill()});
+  raf=requestAnimationFrame(loop);
+}
+/* 켜짐 · 꺼짐. 움직임을 줄이는 설정(prefers-reduced-motion)이면 눈을 내리지 않는다 */
+function applyDeco(){
+  const on=S.opt.snow!==false;document.body.dataset.deco=on?'on':'off';
+  cancelAnimationFrame(raf);
+  if(on&&!matchMedia('(prefers-reduced-motion:reduce)').matches){t0=0;raf=requestAnimationFrame(loop)}else cx.clearRect(0,0,W,H);
+}
+applyDeco();
+
+/* 마우스를 4초 안 움직이면 위쪽 버튼 · 시간표 이름을 숨긴다(종이 꺼져 있거나 설정창이 열려 있으면 안 숨김) */
+let idleTimer=0;
+function wakeUi(){document.body.classList.remove('idle');clearTimeout(idleTimer);idleTimer=setTimeout(()=>{if(unlocked&&!P.classList.contains('show'))document.body.classList.add('idle')},4000)}
+['mousemove','keydown','pointerdown','touchstart'].forEach(e=>addEventListener(e,wakeUi));wakeUi();
+
+setUnlocked(unlocked);tick();
+
+})();
+</script>
+</body>
+</html>
