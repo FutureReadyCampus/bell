@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bell
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bell
+  template:
+    metadata:
+      labels:
+        app: bell
+    spec:
+      containers:
+        - name: web
+          image: nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /index.html
+              port: http
+          volumeMounts:
+            - name: pages
+              mountPath: /usr/share/nginx/html
+              readOnly: true
+      volumes:
+        - name: pages
+          configMap:
+            name: bell-pages
