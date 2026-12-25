@@ -9,3 +9,4 @@ configMapGenerator:
     files:
       - index.html
       - chan.html
+      - qrcode.js
