@@ -131,11 +131,29 @@ body:not(.has-seat):not(.has-ann) .stage{align-items:center;text-align:center}
 body.has-ann .ann{top:5.5rem;bottom:3rem;right:4vw;width:40vw;max-height:none;overflow:auto;padding:2rem;justify-content:safe center}
 .ann h4[hidden],.has-seat #periods,.has-seat #clock,.has-seat #day{display:none}
 .ann li{padding:.24em 0;overflow-wrap:anywhere}
-#qr{text-align:center;margin-top:1rem;flex:none}
-#target{display:block;width:min(100%,32vh);margin:auto}
-#anntitle[hidden]~#qr #target{width:min(100%,55vh)}
-#target img,#target svg{object-fit:contain;background:white;display:block;width:100%;height:auto;aspect-ratio:1}
-#caption{margin-top:.5rem;font-size:1.65rem;font-weight:700;overflow-wrap:anywhere}
+/* QR 표시 중에는 왼쪽의 날짜와 시각 아래에 가장 큰 정사각형을 배치한다. */
+body.has-qr .stage{
+  display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto minmax(0,1fr);
+  justify-content:center;align-items:center;gap:.6rem 1.25rem;
+  padding:0;flex:none;height:calc(100dvh - 8rem)
+}
+.has-qr #day{justify-self:end;font-size:clamp(1.2rem,3.5vh,2rem)}
+.has-qr #clock{justify-self:start;font-size:clamp(2rem,5.5vh,3rem)}
+.has-qr :is(#status,#next,#note,#periods,#extra){display:none}
+#qr:not([hidden]){
+  grid-column:1/-1;display:flex;flex-direction:column;align-items:center;
+  height:100%;width:92vw;max-width:100%;min-width:0;text-align:center
+}
+.has-ann #qr{width:48vw}
+#target{display:flex;flex:1;min-height:0;width:100%;align-items:center;justify-content:center;container-type:size}
+#target img,#target svg{object-fit:contain;background:white;display:block;width:min(100cqw,100cqh);height:min(100cqw,100cqh)}
+#caption:not(:empty){margin-top:.45rem;font-size:1.4rem;font-weight:700;overflow-wrap:anywhere}
+@media(max-width:850px){
+  body.has-qr .stage{height:auto;margin:1rem 0}
+  .has-qr #clock{font-size:2.3rem}
+  .has-qr #qr{width:92vw;height:auto}
+  #target{flex:none;height:min(92vw,72dvh)}
+}
 body.has-seat.has-ann .ann{width:30vw}
 .panel{overscroll-behavior:contain;padding-top:0}
 .panel header{position:sticky;top:0;background:var(--surface);display:flex;gap:.4rem;padding:1rem 0;z-index:1}
@@ -185,14 +203,15 @@ body.has-seat.has-ann .ann{width:30vw}
   <button class="btn" id="gear">설정</button>
 </div>
 <main class="stage">
-  <div id="day"></div>
+  <div id="day"><span id="date"></span><span id="extra"></span></div>
   <time id="clock"></time>
+  <figure id="qr" hidden><a id="target" target="_blank" rel="noopener noreferrer"></a><figcaption id="caption"></figcaption></figure>
   <div class="status" id="status" aria-live="polite">&nbsp;</div>
   <div id="next"></div>
   <div class="note" id="note"></div>
   <div id="periods" aria-label="오늘 시간표"></div>
 </main>
-<aside class="ann" id="ann" aria-live="polite"><h4 id="anntitle">공지</h4><ol id="annlist"></ol><figure id="qr" hidden><a id="target" target="_blank" rel="noopener noreferrer"></a><figcaption id="caption"></figcaption></figure></aside>
+<aside class="ann" id="ann" aria-live="polite"><h4 id="anntitle">공지</h4><ol id="annlist"></ol></aside>
 <section class="seat" id="seat" aria-label="자리표"><div class="grid" id="seatgrid"></div><div class="board">칠판 (앞)</div></section>
 
 <div class="warn" id="warn" role="alert"></div>
@@ -328,8 +347,8 @@ function newSchedule(name,params){const p=Object.assign({},DEFAULT_PARAMS,params
 /* ---------- 저장 ---------- */
 let S;
 function load(){
-  try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&o.schedules&&o.schedules.length){o.schedules.forEach(s=>{s.notes=(s.notes&&typeof s.notes==='object')?s.notes:{};if(s.hideBoard&&s.qrAuto===undefined&&s.url){s.qrAuto=false;s.qrHidden=true} s.announce=typeof s.announce==='string'?s.announce:'';if(s.seat&&(typeof s.seat.text!=='string'||typeof s.seat.on!=='object'))delete s.seat});o.opt=Object.assign({},OPT_DEFAULT,o.opt||{});return o}}}catch(e){}
-  return{schedules:[newSchedule('정규 8교시')],active:0,opt:Object.assign({},OPT_DEFAULT),today:null};
+  try{const raw=localStorage.getItem(KEY);if(raw){const o=JSON.parse(raw);if(o&&o.schedules&&o.schedules.length){o.schedules.forEach(s=>{if(s.name==='정규 8교시')s.name='기본 시간표';s.notes=(s.notes&&typeof s.notes==='object')?s.notes:{};if(s.hideBoard&&s.qrAuto===undefined&&s.url){s.qrAuto=false;s.qrHidden=true} s.announce=typeof s.announce==='string'?s.announce:'';if(s.seat&&(typeof s.seat.text!=='string'||typeof s.seat.on!=='object'))delete s.seat});o.opt=Object.assign({},OPT_DEFAULT,o.opt||{});return o}}}catch(e){}
+  return{schedules:[newSchedule('기본 시간표')],active:0,opt:Object.assign({},OPT_DEFAULT),today:null};
 }
 function save(){try{S.savedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));$('storage').textContent='이 브라우저에 자동 저장됩니다.';return true}catch(e){$('storage').textContent='저장하지 못했습니다. 설정에서 파일로 내보내세요.'}}
 S=load();
@@ -429,7 +448,8 @@ function renderClock(now,segs,st,minute){
   const key=JSON.stringify([dateKey(now),cur().name,!!S.today,Math.floor(minute),segs]);
   if(key===timelineKey)return;
   timelineKey=key;
-  $('day').textContent=dayLabel(now)+'  ·  '+cur().name+(S.today?'  ·  오늘만 변경됨':'');
+  $('date').textContent=dayLabel(now);
+  $('extra').textContent=(cur().name==='기본 시간표'?'':'  ·  '+cur().name)+(S.today?'  ·  오늘만 변경됨':'');
   $('clock').textContent=fmt(Math.floor(minute));
   const current=segs[st.idx], next=segs.find(g=>g.s>minute&&g.k!=='break');
   $('next').textContent=current?fmt(current.s)+' – '+fmt(current.e)+'  ·  '+Math.ceil(current.e-minute)+'분 남음':
@@ -453,12 +473,12 @@ function render(now,segs){
   renderClock(now,segs,st,nowMin);
   document.body.dataset.s=st.kind;
   const sd=seatData(),showSeat=st.kind==='class'&&st.idx>=0&&!!sd.on[segs[st.idx].name]&&sd.text.trim()!=='';
-  document.body.classList.toggle('has-seat',showSeat);if(showSeat)renderSeat(sd.text);
   const el=$('status');const ringing=Date.now()<ringUntil;
   el.className='status'+(ringing?' pulse':'')+(st.kind==='before'||st.kind==='after'||st.kind==='none'?' dim':'');
   if(ringing){el.innerHTML=BELL_SVG+'<span></span>';el.lastChild.textContent=ringText}else{el.textContent=st.text}
   $('note').textContent=noteFor(st,segs);
   document.title=st.text+' · 학교종';
+  return showSeat;
 }
 /* 자리표 글 → 칸. 색은 열 위치로 고정한다(왼쪽 SEAT_LEFT 열 = 보라, 나머지 = 파랑) */
 const SEAT_LEFT=3;
@@ -615,24 +635,27 @@ $('url').oninput=()=>{
 $('visible').onchange=()=>{cur().hideBoard=!$('visible').checked;save();tick()};
 $('clearQR').onclick=()=>{cur().url=cur().label='';delete cur().qrImage;delete cur().override;cur().qrHidden=false;updateQR()};
 let lastImage;
-function fitText(now){
+function fitText(now,showSeat){
   const c=cur(),state=qrState(c,now);
   if(lastImage!==c.qrImage){lastImage=c.qrImage;annSig=''}
   const items=c.hideBoard?[]:(cur().announce||'').split('\n').map(x=>x.trim()).filter(Boolean);
   const as=S.opt.annSize||100,ns=S.opt.noteSize||100,note=$('note');
-  const hasSeat=document.body.classList.contains('has-seat');
+  if(showSeat)renderSeat(seatData().text);
   const day=dayLabel(new Date());
-  const sig=JSON.stringify([state,c.qrAuto,cur().url,cur().label,cur().hideBoard])+items.join('\u0001')+'|'+as+'|'+ns+'|'+innerWidth+'x'+innerHeight+'|'+note.textContent+'|'+hasSeat+'|'+day;
+  const sig=JSON.stringify([state,c.qrAuto,cur().url,cur().label,cur().hideBoard])+items.join('\u0001')+'|'+as+'|'+ns+'|'+innerWidth+'x'+innerHeight+'|'+note.textContent+'|'+showSeat+'|'+day;
   if(sig===annSig)return;annSig=sig;
-  $('anntitle').textContent=day+' 공지';
+
   const ready=drawQR(),qr=ready&&state.show;
   $('qr-toggle').disabled=!ready;
   $('qr-toggle').textContent=qr?'지금 숨기기':'지금 표시';
   $('qr-reset').hidden=!state.manual;
   $('qr-state').textContent=ready?(qr?'표시 중 · ':'숨김 · ')+state.status:'QR을 추가하세요.';
   $('qr').hidden=!qr;
-  $('anntitle').hidden=!items.length;
-  document.body.classList.toggle('has-ann',items.length>0||qr);
+  $('anntitle').textContent=qr?'공지':day+' 공지';
+  const hasSeat=showSeat&&!qr;
+  document.body.classList.toggle('has-seat',hasSeat);
+  document.body.classList.toggle('has-qr',qr);
+  document.body.classList.toggle('has-ann',items.length>0);
   const a=$('ann'),ol=$('annlist');
   ol.replaceChildren(...items.map(t=>{const li=document.createElement('li');li.textContent=t;return li}));
   if(items.length&&!cur().hideBoard){let f=Math.min(9.6,3.2*as/100);ol.style.fontSize=f+'rem';
@@ -643,7 +666,9 @@ function fitText(now){
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{annSig='';tick()});
 function tick(){
   const now=new Date();const segs=activeSegs(now);
-  checkBells(now,segs);render(now,segs);fitText(now);
+  checkBells(now,segs);
+  const showSeat=render(now,segs);
+  fitText(now,showSeat);
 }
 window.__tick=tick;
 try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(function(){postMessage(0)},500)'])));w.onmessage=tick}catch(e){setInterval(tick,500)}
@@ -788,7 +813,7 @@ $('imp').addEventListener('change',e=>{
   const f=e.target.files[0];if(!f)return;const r=new FileReader();
   r.onload=()=>{try{const o=JSON.parse(r.result);
     if(!o||!Array.isArray(o.schedules)||!o.schedules.length)throw 0;
-    o.schedules.forEach(s=>{if(typeof s.name!=='string'||!Array.isArray(s.segs))throw 0;s.segs.forEach(g=>{if(typeof g.s!=='number'||typeof g.e!=='number'||!['class','break','lunch'].includes(g.k))throw 0;g.name=String(g.name||'')});if(s.hideBoard&&s.qrAuto===undefined&&s.url){s.qrAuto=false;s.qrHidden=true}
+    o.schedules.forEach(s=>{if(s.name==='정규 8교시')s.name='기본 시간표';if(typeof s.name!=='string'||!Array.isArray(s.segs))throw 0;s.segs.forEach(g=>{if(typeof g.s!=='number'||typeof g.e!=='number'||!['class','break','lunch'].includes(g.k))throw 0;g.name=String(g.name||'')});if(s.hideBoard&&s.qrAuto===undefined&&s.url){s.qrAuto=false;s.qrHidden=true}
       if(s.qrImage&&!/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(s.qrImage))throw 0;
       for(const t of qrTimes(s))if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(t))throw 0;
       delete s.override;
